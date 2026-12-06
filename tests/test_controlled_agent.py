@@ -2,13 +2,24 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 from pathlib import Path
 import sys
 
 import pytest
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-REFERENCE_DIR = PROJECT_ROOT / "reference"
+TARGET_NAME = os.environ.get("MOYUAN_TEST_TARGET", "starter").strip().lower()
+if TARGET_NAME not in ("starter", "reference"):
+    raise RuntimeError(
+        f"Invalid MOYUAN_TEST_TARGET={TARGET_NAME!r}; expected 'starter' or 'reference'."
+    )
+TARGET_DIR = PROJECT_ROOT / TARGET_NAME
+if not TARGET_DIR.is_dir():
+    raise FileNotFoundError(
+        f"Target directory not found for MOYUAN_TEST_TARGET={TARGET_NAME!r}: {TARGET_DIR}. "
+        "Starter ZIP packages only include starter/; run without MOYUAN_TEST_TARGET=reference."
+    )
 
 
 def _load_pkg(pkg_name: str, pkg_dir: Path):
@@ -33,7 +44,7 @@ def _load_mod(mod_name: str, file_path: Path):
     return mod
 
 
-_pkg = _load_pkg("controlled_agent_ref_src", REFERENCE_DIR / "src")
+_pkg = _load_pkg(f"controlled_agent_{TARGET_NAME}_src", TARGET_DIR / "src")
 ExecutionBudget = _pkg.ExecutionBudget
 ExecutionState = _pkg.ExecutionState
 ParamSpec = _pkg.ParamSpec
@@ -52,7 +63,28 @@ IdempotencyConflictError = _pkg.IdempotencyConflictError
 IdempotencyStore = _pkg.IdempotencyStore
 InvalidStateTransitionError = _pkg.InvalidStateTransitionError
 WorkflowStateMachine = _pkg.WorkflowStateMachine
-verify_mod = _load_mod("controlled_agent_ref_verify", REFERENCE_DIR / "verify.py")
+ApprovalDecision = _pkg.ApprovalDecision
+ApprovalDriftError = _pkg.ApprovalDriftError
+ApprovalError = _pkg.ApprovalError
+ApprovalExpiredError = _pkg.ApprovalExpiredError
+ApprovalGate = _pkg.ApprovalGate
+ApprovalReplayError = _pkg.ApprovalReplayError
+ApprovalStatus = _pkg.ApprovalStatus
+ApprovalTicket = _pkg.ApprovalTicket
+compute_call_fingerprint = _pkg.compute_call_fingerprint
+BudgetSLAGuard = _pkg.BudgetSLAGuard
+CanaryAction = _pkg.CanaryAction
+CanaryDecision = _pkg.CanaryDecision
+DeterministicFaultInjector = _pkg.DeterministicFaultInjector
+FaultKind = _pkg.FaultKind
+FaultProfile = _pkg.FaultProfile
+InjectedRateLimitError = _pkg.InjectedRateLimitError
+InjectedTimeoutError = _pkg.InjectedTimeoutError
+InjectedUpstream5xxError = _pkg.InjectedUpstream5xxError
+SLABudget = _pkg.SLABudget
+SLABudgetBreachError = _pkg.SLABudgetBreachError
+evaluate_canary_rollout = _pkg.evaluate_canary_rollout
+verify_mod = _load_mod(f"controlled_agent_{TARGET_NAME}_verify", TARGET_DIR / "verify.py")
 
 
 def build_standard_registry(store: IdempotencyStore, flaky_state=None) -> ToolRegistry:
@@ -390,5 +422,284 @@ def test_golden_evaluator_computes_pass_rate_and_latency(env):
     assert summary["latency_p95_ms"] >= summary["latency_p50_ms"]
 
 
-def test_verify_script_callable():
+@pytest.mark.skipif(
+    os.environ.get("MOYUAN_IN_VERIFY") == "1",
+    reason="Skip nested verify.py invocation inside verify subprocess to prevent recursion.",
+)
+def test_verify_script_callable(tmp_path):
     assert callable(verify_mod.run_verification)
+    report_path = tmp_path / "report.json"
+    report = verify_mod.run_verification(report_path, target=TARGET_NAME)
+    assert report_path.is_file()
+    loaded = json.loads(report_path.read_text(encoding="utf-8"))
+    assert loaded == report
+    assert loaded["schema_version"] == "2.0"
+    assert loaded["project_slug"] == "controlled-agent"
+    assert loaded["target"] == TARGET_NAME
+
+    ws_digest = loaded["workspace_digest"]
+    tests_digest = loaded["tests_digest"]
+    assert len(ws_digest) == 64 and all(c in "0123456789abcdef" for c in ws_digest)
+    assert len(tests_digest) == 64 and all(c in "0123456789abcdef" for c in tests_digest)
+    assert ws_digest == verify_mod.compute_workspace_digest(TARGET_DIR)
+    assert tests_digest == verify_mod.compute_workspace_digest(PROJECT_ROOT / "tests")
+
+    assert loaded["expected_min_tests"] == 15
+    assert loaded["collected_tests"] == loaded["total_tests"]
+    assert loaded["collected_tests"] >= loaded["expected_min_tests"]
+    assert (
+        loaded["passed_tests"] + loaded["failed_tests"] + loaded["error_tests"]
+        == loaded["collected_tests"]
+    )
+    expected_passed = (
+        loaded["failed_tests"] == 0
+        and loaded["error_tests"] == 0
+        and loaded["collected_tests"] >= loaded["expected_min_tests"]
+        and loaded["passed_tests"] == loaded["collected_tests"]
+    )
+    assert loaded["passed"] is expected_passed
+    assert sum(r["weight"] for r in loaded["rubric_results"]) == 100
+    assert 0.0 <= loaded["score"] <= 100.0
+    if loaded["passed"]:
+        assert loaded["score"] == 100.0
+        assert all(r["passed"] for r in loaded["rubric_results"])
+    else:
+        assert loaded["score"] < 100.0
+    if TARGET_NAME == "reference":
+        assert loaded["passed"] is True
+        assert loaded["score"] == 100.0
+
+
+def test_hitl_approval_fingerprint_anti_drift_and_single_use_resume():
+    fp_a = compute_call_fingerprint(
+        "refund_order",
+        {"order_id": "student-a-100", "amount_cents": 50000, "reason": "damaged"},
+        "ops-1",
+    )
+    fp_b = compute_call_fingerprint(
+        "refund_order",
+        {"reason": "damaged", "amount_cents": 50000, "order_id": "student-a-100"},
+        "ops-1",
+    )
+    fp_diff_actor = compute_call_fingerprint(
+        "refund_order",
+        {"order_id": "student-a-100", "amount_cents": 50000, "reason": "damaged"},
+        "ops-2",
+    )
+    assert fp_a == fp_b
+    assert len(fp_a) == 64
+    assert fp_a != fp_diff_actor
+
+    now = [1000.0]
+    gate = ApprovalGate(default_ttl_sec=120.0, clock=lambda: now[0])
+    mutable_args = {"order_id": "student-a-100", "amount_cents": 50000, "reason": "damaged"}
+    ticket = gate.request_approval(
+        task_id="task-hitl-1",
+        actor_id="ops-1",
+        tool_name="refund_order",
+        args=mutable_args,
+        risk_reason="high_value_refund",
+        checkpoint_step=2,
+    )
+    # Mutating caller dict must not tamper with stored snapshot.
+    mutable_args["amount_cents"] = 999999
+    assert isinstance(ticket, ApprovalTicket)
+    assert ticket.args["amount_cents"] == 50000
+    assert ticket.fingerprint == fp_a
+
+    # Self-approval must be rejected.
+    with pytest.raises(ApprovalError):
+        gate.approve_or_reject(ticket.ticket_id, "ops-1", True, ticket.fingerprint)
+
+    # Drifted fingerprint at sign-off must be rejected.
+    with pytest.raises(ApprovalDriftError):
+        gate.approve_or_reject(ticket.ticket_id, "finance-lead", True, "0" * 64)
+
+    decision = gate.approve_or_reject(
+        ticket.ticket_id,
+        approver_id="finance-lead",
+        approved=True,
+        expected_fingerprint=ticket.fingerprint,
+        comment="核对退款凭证通过",
+    )
+    assert isinstance(decision, ApprovalDecision)
+    assert decision.approved is True
+    assert gate.get_ticket(ticket.ticket_id).status == ApprovalStatus.APPROVED
+
+    # Re-deciding an already approved ticket must fail as replay.
+    with pytest.raises(ApprovalReplayError):
+        gate.approve_or_reject(ticket.ticket_id, "finance-lead", False, ticket.fingerprint)
+
+    executed = []
+
+    def _exec_refund(tool_name: str, args: dict) -> dict:
+        executed.append((tool_name, args))
+        return {"refunded": True, "order_id": args["order_id"], "amount_cents": args["amount_cents"]}
+
+    # Tampered payload at resume must fail with ApprovalDriftError without consuming ticket.
+    with pytest.raises(ApprovalDriftError):
+        gate.resume_approved_call(
+            ticket.ticket_id,
+            actor_id="ops-1",
+            tool_name="refund_order",
+            args={"order_id": "student-a-100", "amount_cents": 999999, "reason": "damaged"},
+            executor_fn=_exec_refund,
+        )
+    assert len(executed) == 0
+
+    # Exact payload executes once and marks ticket CONSUMED.
+    res = gate.resume_approved_call(
+        ticket.ticket_id,
+        actor_id="ops-1",
+        tool_name="refund_order",
+        args={"order_id": "student-a-100", "amount_cents": 50000, "reason": "damaged"},
+        executor_fn=_exec_refund,
+    )
+    assert res["status"] == ApprovalStatus.CONSUMED.value
+    assert res["output"]["refunded"] is True
+    assert len(executed) == 1
+
+    # Second resume with same ticket must be blocked as replay.
+    with pytest.raises(ApprovalReplayError):
+        gate.resume_approved_call(
+            ticket.ticket_id,
+            actor_id="ops-1",
+            tool_name="refund_order",
+            args={"order_id": "student-a-100", "amount_cents": 50000, "reason": "damaged"},
+            executor_fn=_exec_refund,
+        )
+    assert len(executed) == 1
+
+
+def test_hitl_approval_expiration_and_timeout_fallback():
+    now = [2000.0]
+    fallback_events = []
+    gate = ApprovalGate(
+        default_ttl_sec=60.0,
+        clock=lambda: now[0],
+        timeout_fallback=lambda t: {
+            "ticket_id": t.ticket_id,
+            "action": "escalate_and_cancel",
+            "tool_name": t.tool_name,
+        },
+    )
+
+    t1 = gate.request_approval("task-exp-1", "ops-1", "refund_order", {"order_id": "o-1"})
+    now[0] += 61.0
+    with pytest.raises(ApprovalExpiredError):
+        gate.approve_or_reject(t1.ticket_id, "admin-1", True, t1.fingerprint)
+    assert gate.get_ticket(t1.ticket_id).status == ApprovalStatus.EXPIRED
+
+    t2 = gate.request_approval("task-exp-2", "ops-1", "refund_order", {"order_id": "o-2"}, ttl_sec=30.0)
+    gate.approve_or_reject(t2.ticket_id, "admin-1", True, t2.fingerprint)
+    now[0] += 35.0
+    called = []
+    with pytest.raises(ApprovalExpiredError):
+        gate.resume_approved_call(
+            t2.ticket_id,
+            "ops-1",
+            "refund_order",
+            {"order_id": "o-2"},
+            lambda tool, args: called.append(tool) or {},
+        )
+    assert called == []
+    assert gate.get_ticket(t2.ticket_id).status == ApprovalStatus.EXPIRED
+
+    t3 = gate.request_approval("task-exp-3", "ops-1", "refund_order", {"order_id": "o-3"}, ttl_sec=10.0)
+    now[0] += 15.0
+    fallback_events.extend(gate.sweep_expired_tickets())
+    assert len(fallback_events) == 1
+    assert fallback_events[0]["ticket_id"] == t3.ticket_id
+    assert fallback_events[0]["action"] == "escalate_and_cancel"
+    assert gate.get_ticket(t3.ticket_id).status == ApprovalStatus.EXPIRED
+
+
+def test_chaos_fault_injector_determinism_and_budget_sla_guard():
+    profile = FaultProfile(
+        tool_name="flaky_sync",
+        timeout_rate=0.25,
+        error_5xx_rate=0.25,
+        rate_limit_rate=0.25,
+        added_latency_ms=42.5,
+        seed=2026,
+    )
+    inj_a = DeterministicFaultInjector([profile])
+    inj_b = DeterministicFaultInjector([profile])
+
+    decisions_a = [inj_a.decide_fault("flaky_sync", f"req-{i}", attempt=1) for i in range(40)]
+    decisions_b = [inj_b.decide_fault("flaky_sync", f"req-{i}", attempt=1) for i in range(40)]
+    assert decisions_a == decisions_b
+
+    observed_errors = set()
+    healthy_latencies = []
+    for i in range(40):
+        try:
+            added = inj_a.inject("flaky_sync", f"req-{i}", attempt=1)
+            healthy_latencies.append(added)
+        except InjectedTimeoutError:
+            observed_errors.add(FaultKind.TIMEOUT)
+        except InjectedUpstream5xxError:
+            observed_errors.add(FaultKind.UPSTREAM_5XX)
+        except InjectedRateLimitError:
+            observed_errors.add(FaultKind.RATE_LIMIT)
+
+    assert observed_errors == {FaultKind.TIMEOUT, FaultKind.UPSTREAM_5XX, FaultKind.RATE_LIMIT}
+    assert len(healthy_latencies) > 0 and all(x == 42.5 for x in healthy_latencies)
+    assert inj_a.summary()["total_probes"] == 40
+
+    guard_cost = BudgetSLAGuard(
+        SLABudget(max_cost_usd=0.20, max_total_latency_ms=1000.0, max_retry_amplification=2.0)
+    )
+    guard_cost.record_call(cost_usd=0.12, latency_ms=120.0, attempts=1)
+    with pytest.raises(SLABudgetBreachError) as exc_cost:
+        guard_cost.record_call(cost_usd=0.10, latency_ms=100.0, attempts=1)
+    assert exc_cost.value.dimension == "cost"
+    assert guard_cost.snapshot()["breach_count"] == 1
+
+    guard_amp = BudgetSLAGuard(
+        SLABudget(max_cost_usd=1.0, max_total_latency_ms=5000.0, max_retry_amplification=1.5)
+    )
+    guard_amp.record_call(cost_usd=0.05, latency_ms=80.0, attempts=1)
+    with pytest.raises(SLABudgetBreachError) as exc_amp:
+        guard_amp.record_call(cost_usd=0.05, latency_ms=80.0, attempts=3)
+    assert exc_amp.value.dimension == "retry_amplification"
+    assert guard_amp.retry_amplification() == 2.0
+
+
+def test_canary_rollout_gate_promote_hold_and_rollback():
+    promote = evaluate_canary_rollout(
+        baseline_err=0.010,
+        canary_err=0.012,
+        p95_ratio=1.08,
+        budget_breaches=0,
+    )
+    assert isinstance(promote, CanaryDecision)
+    assert promote.action == CanaryAction.PROMOTE
+    assert promote.to_dict()["action"] == "PROMOTE"
+
+    hold = evaluate_canary_rollout(
+        baseline_err=0.010,
+        canary_err=0.020,
+        p95_ratio=1.22,
+        budget_breaches=0,
+    )
+    assert hold.action == CanaryAction.HOLD
+    assert len(hold.reasons) == 2
+
+    rollback_budget = evaluate_canary_rollout(
+        baseline_err=0.010,
+        canary_err=0.010,
+        p95_ratio=1.00,
+        budget_breaches=1,
+    )
+    assert rollback_budget.action == CanaryAction.ROLLBACK
+    assert any("budget_breaches" in r for r in rollback_budget.reasons)
+
+    rollback_severe = evaluate_canary_rollout(
+        baseline_err=0.010,
+        canary_err=0.060,
+        p95_ratio=1.55,
+        budget_breaches=0,
+    )
+    assert rollback_severe.action == CanaryAction.ROLLBACK
+    assert len(rollback_severe.reasons) >= 3

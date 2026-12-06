@@ -1,99 +1,96 @@
-# Controlled Agent · 可控工具编排与幂等工作流引擎（教学项目）
+# Controlled Agent · 本地实验手册（Starter Lab Handbook）
 
-> **墨圆大模型（Moyuan Teach）官方公开教学旗舰项目 · Stage 2 · 工具调用、状态机与工作流可靠性**
->
-> 在线配套分屏源码工作台与逐行精读教程：[https://cs.playoffer.cn/projects/controlled-agent](https://cs.playoffer.cn/projects/controlled-agent)
+Stage 2 旗舰项目 **Controlled Agent** 本地骨架（零第三方运行时依赖，仅用 Python 3.9–3.13、`sqlite3`、`pytest`）。按 8 章补齐 `# TODO(chapter-N)`，构建防越权、防重复写、带三态熔断、HITL 审批门禁、混沌 SLA 守卫与回放的可控 Agent 运行时。
 
-## 目录结构
+## 1. 工作目录与环境预检
+
+> **统一交付根目录约定**：以下所有命令均在**项目交付根目录**执行（同时包含 `starter/` 与 `tests/`）：
+> - 下载 `starter.zip` 解压后：直接进入解压根目录即可。
+> - 克隆独立公开仓（`teach-controlled-agent`）：进入仓库根目录即可。
+> - 在平台 Monorepo 中练习：先执行 `cd content/projects/controlled-agent`。
+> - 跨平台提示：Windows PowerShell/CMD 直接运行 `python`；macOS/Linux 如无 `python` 别名可用 `python3` 替代。
+
+```bash
+python --version && python -m pytest --version
+```
+
+默认离线确定性运行（`starter/src/llm_adapter.py` 走 `deterministic-mock`）；如需联调外部 OpenAI 兼容模型，可选配 `LLM_API_KEY`、`LLM_BASE_URL`、`LLM_MODEL`。
+
+## 2. 目录与模块映射
 
 ```text
-teach-controlled-agent/
-├── starter/      # 学员动手实现脚手架（带 TODO 契约与 verify.py）
-├── reference/    # 官方参考实现（全部自动化用例 100% 通过）
-└── tests/        # 平台同款 pytest 验收测试套件
+<项目交付根目录>/
+├── README.md                    # 本实验手册
+├── tests/
+│   └── test_controlled_agent.py # 16 项回归测试（15 项领域契约 + 1 项真实报告核验，默认测 starter/）
+└── starter/
+    ├── verify.py                # Schema 2.0 验收脚本 -> ./verification-report.json
+    └── src/
+        ├── contracts.py         # [Ch1 预置] ExecutionState、ToolSpec、Budget、RunResult
+        ├── registry.py          # [Ch2 TODO] Allowlist、RBAC、严格 Schema、Owner 隔离
+        ├── state_machine.py     # [Ch3 TODO] FSM 迁移矩阵、预算守卫、SQLite 幂等台账
+        ├── executor.py          # [Ch4/5 TODO] 预检、指数退避、三态熔断、降级、ReplayLog
+        ├── evaluator.py         # [Ch5 TODO] GoldenEvaluator 与 P50/P95
+        ├── approval.py          # [Ch7 TODO] HITL 审批门禁、调用指纹防漂移与单次恢复
+        ├── chaos_sla.py         # [Ch8 TODO] 确定性故障注入、SLA 预算守卫与灰度发布门禁
+        └── llm_adapter.py       # [预置] 双模 LLM 适配器
 ```
 
----
+## 3. Chapter 1–8 TODO 实现指南
 
-# Controlled Agent · 项目全景与架构设计
+1. **Ch1（`starter/src/contracts.py`）**：已预置。精读 7 态 `ExecutionState`、`ExecutionBudget.validate()` 与 `to_dict()`。
+2. **Ch2（`starter/src/registry.py`）**：补全 `register`/`list_tools`/`get_authorized_spec`/`validate_args`，拦截非白名单（`ToolNotFoundError`）、RBAC 越权（`ToolPermissionError`）、未知键/`bool` 冒充 `int`（`SchemaValidationError`）及 `{owner}-` 前缀防 IDOR。
+3. **Ch3（`starter/src/state_machine.py`）**：补全 `canonical_plan_fingerprint`（`sort_keys=True, allow_nan=False` SHA-256）、`WorkflowStateMachine.transition`/`check_and_consume`，及 `IdempotencyStore`（`tasks`/`notes` 建表、`validate_identity`/`lookup`、`BEGIN IMMEDIATE` 原子 `save_result` 冲突检测、`ON CONFLICT DO NOTHING` 取消墓碑 `cancel`、`record_note`/`note_count`）。
+4. **Ch4（`starter/src/executor.py`）**：补全三态 `CircuitBreaker`（`state`/`allow`/`record_success`/`record_failure`）与 `ControlledExecutor.run`（幂等/墓碑 -> 全计划预检 -> 预算扣减 -> 仅 `TransientToolError` 退避 -> 熔断短路与 `fallbacks` -> 终态落账）。
+5. **Ch5（`starter/src/executor.py` & `starter/src/evaluator.py`）**：补全 `ReplayLog.append`/`to_jsonl`（递增 `seq`、`sort_keys=True`），及最近秩法 `percentile` 与 `GoldenEvaluator.evaluate`（正负向断言与 P50/P95）。
+6. **Ch6（`starter/verify.py`）**：熟悉 Schema 2.0 门禁、双 SHA-256 摘要与四维 Rubric 验收。
+7. **Ch7（`starter/src/approval.py`）**：补全 `compute_call_fingerprint` 与 `ApprovalGate`（防自批、防漂移、防重放、TTL 过期兜底）。
+8. **Ch8（`starter/src/chaos_sla.py`）**：补全 `DeterministicFaultInjector`、`BudgetSLAGuard` 与 `evaluate_canary_rollout`，全量 16 项通过并生成 `score=100.0` 报告。
 
-## 1. 业务目标与真实生产痛点
+## 4. 分章测试与 Schema 2.0 验收（交付根目录执行）
 
-当 Agent 从 Stage 1 的“只读知识问答”跨入 Stage 2 的“调用工具查订单、写备注、发起退款、同步外部 ERP”，故障后果会从“答错一句话”升级为“**写坏真实业务账本**”。线上 90% 的 Agent 生产事故并非模型不够聪明，而是运行时缺少确定性底线护栏：
-
-1. **垂直越权、水平越权与参数污染**：普通 `student` 被诱导调起管理员工具 `refund_order`；或角色合法却把 `order_id` 填成别人的 `"student-b-order-99"` 偷看他人订单（IDOR）；抑或塞入未知字段 `"extra"`、用 `bool` 冒充 `int` 打穿下游接口。
-2. **超时重试重复落库与取消复活**：第 2 步写入备注后网关超时，客户端带同 `task_id` 重试引发重复写入；或复用旧 `task_id` 偷换执行计划；或用户已取消任务，迟到的重试消息又将其重新执行。
-3. **盲目重试风暴与失控成本**：下游返回 503 时零间隔狂重试打垮下游，几分钟烧穿 Token/步数预算，且单个边缘同步工具故障拖垮整个主流程。
-4. **线上黑盒无法复盘与回归**：缺乏确定性回放日志，改一行鉴权逻辑也不知是否破坏了拦截防线，只看平均延迟被长尾重试蒙蔽。
-
-**Controlled Agent** 是 Stage 2（工具调用、状态机与工作流可靠性）的旗舰结课项目。它基于 Python 3.9+ 标准库与 SQLite 构建五层可控执行体系（内置 `src/llm_adapter.py` 双模适配器，默认零依赖确定性运行，按需切入 OpenAI 兼容实时模型），把大厂 Agent 运行时最核心的容错与治理能力落成可单元测试的工程代码。
-
-## 2. 系统总体架构与控制流
-
-引擎严格遵循**“幂等与取消墓碑拦截 -> 全计划静态预校验 -> 预算与熔断受控执行 -> SQLite 原子落账与 JSONL 回放”**的确定性控制流：
-
-```mermaid
-flowchart TD
-    REQ["请求 (owner + role + task_id + plan)"] --> FP["canonical_plan_fingerprint (规范化SHA-256)"]
-    FP --> IDEM{"IdempotencyStore 查询"}
-    IDEM -->|"已取消墓碑"| CAN["返回 CANCELLED (replayed=True)"]
-    IDEM -->|"同指纹命中"| REP["返回历史 RunResult (replayed=True)"]
-    IDEM -->|"指纹冲突"| CNF["抛出 IdempotencyConflictError"]
-    IDEM -->|"新任务"| PRE["全计划静态预校验: Allowlist + RBAC + 严格Schema + Owner前缀"]
-    PRE --> SM["WorkflowStateMachine (PENDING -> RUNNING)"]
-    SM --> BUD{"事前步数/Token 预算检查"}
-    BUD -->|"超限"| BEX["转 BUDGET_EXCEEDED -> 落账返回"]
-    BUD -->|"充足"| CB{"每工具 CircuitBreaker 状态"}
-    CB -->|"Open 短路"| FB["执行 Fallback 降级或 FAILED"]
-    CB -->|"Closed / Half-Open"| EX["调用工具 handler"]
-    EX -->|"TransientToolError"| RT["转 RETRYING -> 指数退避重试"]
-    RT --> EX
-    EX -->|"成功 / 降级"| SAVE["记 StepRecord + ReplayLog -> BEGIN IMMEDIATE 落账"]
-```
-
-五个核心模块职责正交：
-- **`src/contracts.py`**：冻结的 `ExecutionState(str, Enum)`、`ParamSpec`、`ToolSpec`、`PlanAction`、`ExecutionBudget`、`StepRecord`、`RunResult`。
-- **`src/registry.py`**：部署 `allowlist`、RBAC 角色矩阵、拒收未知键与 `bool` 冒充 `int` 的零容忍 Schema，以及 `must_match_owner_prefix` 水平越权拦截。
-- **`src/state_machine.py`**：`VALID_TRANSITIONS` 显式状态机、事前预算守卫，以及 SQLite `BEGIN IMMEDIATE` 原子幂等台账、指纹冲突检测与取消墓碑。
-- **`src/executor.py`**：全计划预校验、可注入虚拟时钟的三态 `CircuitBreaker`、可注入休眠的指数退避、`fallbacks` 降级与单调序号 `ReplayLog` JSONL。
-- **`src/evaluator.py` & `verify.py`**：覆盖正向与预期异常拦截的 `GoldenEvaluator`（含 P50/P95 分位延迟）与 Schema 2.0 `verify.py` 门禁。
-
-## 3. 架构设计取舍矩阵（Why This Design）
-
-| 架构决策维度 | 本项目方案（Production-Grade） | 常见朴素方案（Naive Alternative） | 核心取舍与收益 |
-| :--- | :--- | :--- | :--- |
-| **幂等台账与冲突防护** | **SQLite `BEGIN IMMEDIATE` + `(owner, task_id)` + SHA-256 指纹** | 进程内 `dict` 仅按 `task_id` 缓存 | 防重启丢账、多租户键碰撞与写锁死锁，精准拦截偷换计划的 409 冲突 |
-| **计划校验时机** | **全计划静态预校验（执行前零副作用）** | 执行循环内边校验边调用 | 第 3 步越权绝不会让第 1–2 步留下不可逆脏写，快速失败零污染 |
-| **重试与熔断策略** | **仅 `TransientToolError` 指数退避 + 每工具三态熔断 + Fallback** | 全异常 `for _ in range(5)` 盲目重试 | 避免对 400/403 无效重试与下游重试风暴，单工具故障不拖垮主链路 |
-| **生命周期状态管理** | **显式 FSM (`VALID_TRANSITIONS` + 空出边终态)** | 多布尔标志（`is_done`/`is_cancelled`） | 根治矛盾状态组合与终态误回退，所有状态流转可审计断言 |
-| **异步取消防复活** | **取消墓碑（`INSERT ... ON CONFLICT DO NOTHING`）** | 取消时直接 `DELETE` 任务记录 | 根治 Cancel-Before-Run 迟到消息复活，且不篡改已成功历史账本 |
-
-## 4. 三步通关路线图（从读懂到交付简历）
-
-1. **第一步：吃透五层契约与跑通参考基线（2 小时）**：精读 `overview.md` 与 Chapter 1，运行 12 项参考测试，建立可控执行基线。
-2. **第二步：逐章攻坚 `starter/` 核心运行时（8–11 小时）**：按 Chapter 2 → 5 依次补全 `registry.py`、`state_machine.py`、`executor.py`、`evaluator.py` 全部 `# TODO(chapter-N)`，每章用 `pytest -k` 即时验收。
-3. **第三步：自动验收与生产演进复盘（2–3 小时）**：在 Chapter 6 运行 `verify.py` 产出 `score=100.0` 的 `verification-report.json`，整理 JSONL 回放日志、黄金集 P50/P95 及分布式演进（PostgreSQL / Saga / HITL）写入 README。
-
-## 5. 本地克隆、运行与自动化验收指南
-
-支持从 **GitHub 公开仓库** 或 **Bootcamp Git Gateway** 拉取：
+> **默认目标契约**：`tests/test_controlled_agent.py` 与 `starter/verify.py` 默认**始终测试 `starter/`**（零静默回退）。仅在包含 `reference/` 的完整仓库中核对参考基线时，才显式指定 `MOYUAN_TEST_TARGET=reference` 或 `--target reference`。
 
 ```bash
-# 方式 A：GitHub 公开仓库
-git clone https://github.com/moyuan-teach/teach-controlled-agent.git && cd teach-controlled-agent
+# 按章筛选运行（默认测试 starter/）
+python -m pytest tests/test_controlled_agent.py -k "schema or unauthorized or owner_scope" -v
+python -m pytest tests/test_controlled_agent.py -k "state_machine or idempotent or cancel or budget" -v
+python -m pytest tests/test_controlled_agent.py -k "retry or circuit or replay_log or golden_evaluator" -v
+python -m pytest tests/test_controlled_agent.py -k "hitl" -v
+python -m pytest tests/test_controlled_agent.py -k "chaos or canary" -v
 
-# 方式 B：Bootcamp Git Gateway（学员高速通道）
-git clone https://cs.playoffer.cn/git/controlled-agent.git && cd controlled-agent
+# 全量 16 项（15 项领域测试 + 1 项真实 verify.py 报告核验）+ 生成 ./verification-report.json
+python -m pytest tests/test_controlled_agent.py -v
+python starter/verify.py
 ```
 
-在项目或 Monorepo 根目录运行全量测试与自动验收：
+在包含 `reference/` 的仓库中核对参考基线（写出独立 `verification-report.reference.json`，不覆盖你的报告）：
 
 ```bash
-# 1. 运行全部 12 项核心单元测试
-python3 -m pytest content/projects/controlled-agent/tests/test_controlled_agent.py -v
+# macOS / Linux
+MOYUAN_TEST_TARGET=reference python -m pytest tests/test_controlled_agent.py -v
+python starter/verify.py --target reference
 
-# 2. 生成平台标准 Schema 2.0 verification-report.json
-python3 content/projects/controlled-agent/reference/verify.py
+# Windows PowerShell
+$env:MOYUAN_TEST_TARGET="reference"; python -m pytest tests/test_controlled_agent.py -v
+python starter/verify.py --target reference
 ```
 
-验收通过（`passed=true, score=100.0`）后即可提交仓库与 `verification-report.json` 至平台工作台。
+`starter/verify.py` 绑定 `workspace_digest` 与 `tests_digest`，退出码 `0` 表示通过（`passed=true, score=100.0, target="starter"`）。
+
+## 5. 四维 Rubric（100 分）
+
+| 维度 ID | 权重 | 核心验收项 | `-k` 关键词 |
+| :--- | :---: | :--- | :--- |
+| `schema-rbac-guard` | **25** | Allowlist、RBAC、未知键/`bool` 拦截、Owner 隔离 | `schema`, `unauthorized`, `owner_scope` |
+| `state-machine-idempotency` | **25** | FSM 终态不可逆、预算/SLA 守卫、HITL 审批与 SQLite 幂等/冲突/墓碑 | `state_machine`, `idempotent`, `cancel`, `budget`, `hitl` |
+| `retry-circuit-replay` | **30** | 指数退避、三态熔断短路与降级、递增 `seq` JSONL | `retry`, `circuit`, `replay_log` |
+| `golden-evaluation` | **20** | 正负向黄金集、P50/P95、灰度门禁、Schema 2.0 报告 | `golden`, `verify_script`, `canary` |
+
+## 6. 故障排查
+
+- **`bool` 绕过 `int`**：用 `type(v) is int` / `type(v) in (int, float)`，勿用 `isinstance`。
+- **SQLite 串扰**：用例用独立 `:memory:`；`save_result` 用 `BEGIN IMMEDIATE`，指纹加 `sort_keys=True, allow_nan=False`。
+- **取消后复活**：`cancel()` 用 `ON CONFLICT DO NOTHING` 写墓碑，禁 `DELETE`。
+- **重试与熔断冲突**：重试前查 `breaker.allow()`，协调阈值与重试次数。
+- **评测假阳性**：`expected_exception` 未抛异常须判 `passed=False`。
