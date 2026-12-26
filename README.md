@@ -2,6 +2,18 @@
 
 Stage 2 旗舰项目 **Controlled Agent** 本地骨架（零第三方运行时依赖，仅用 Python 3.9–3.13、`sqlite3`、`pytest`）。按 8 章补齐 `# TODO(chapter-N)`，构建防越权、防重复写、带三态熔断、HITL 审批门禁、混沌 SLA 守卫与回放的可控 Agent 运行时。
 
+## 从章节向导开始
+
+在包含 `starter/` 和 `tests/` 的目录中运行。向导会显示处理流程和 8 章对应的源码位置。在交互式终端输入章号即可查看本章检查重点并运行测试，按回车退出。
+
+```bash
+python3 starter/guide.py
+python3 starter/guide.py 2
+python3 starter/guide.py all
+```
+
+第 1 章检查预置基线，其余章节遇到首个失败就停止，便于定位。练习中的 `NotImplementedError` 表示还要补齐相应的 TODO。交付前运行 `all` 调用原有的 `verify.py`，按评分维度查看复查章号，并更新项目根目录的 `verification-report.json`。默认始终检查 `starter/`。
+
 ## 1. 工作目录与环境预检
 
 > **统一交付根目录约定**：以下所有命令均在**项目交付根目录**执行（同时包含 `starter/` 与 `tests/`）：
