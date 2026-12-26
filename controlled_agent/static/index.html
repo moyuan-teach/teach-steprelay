@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Controlled Agent · 工作流控制台</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#5947dc"/><path d="M10 10h5q7 0 7 7v5M10 22V10" stroke="#fff" stroke-width="2.4" fill="none"/><g fill="white"><circle cx="10" cy="10" r="3.2"/><circle cx="10" cy="22" r="3.2"/><circle cx="22" cy="22" r="3.2"/></g></svg>
+      Controlled Agent
+    </div>
+    <span class="crumb">工作流控制台</span>
+    <span class="grow"></span>
+    <span id="connection" role="status">正在连接</span>
+    <span id="workspace"></span>
+    <select id="role" aria-label="演示身份" hidden><option value="operator">操作员 · Lin</option><option value="reviewer">复核员 · Chen</option></select>
+    <button id="logout" hidden>切换账户</button>
+  </header>
+  <div class="layout">
+    <aside>
+      <button id="new" class="primary" disabled>＋　新建工作流</button>
+      <div class="side-title"><strong>运行记录</strong><span id="count"></span><span class="grow"></span>
+        <button id="refresh" title="刷新运行记录" aria-label="刷新运行记录">↻</button>
+      </div>
+      <nav id="runs" aria-label="运行记录"></nav>
+      <select id="run-select" aria-label="选择运行记录"></select>
+      <div class="side-foot">SQLite · 本地存储<br>仅使用当前工作区的数据</div>
+    </aside>
+    <main>
+      <div id="banner" role="alert" hidden></div>
+      <div id="summary"></div>
+      <section class="panel" aria-label="依赖图">
+        <div class="bar"><h2>执行拓扑</h2><span class="grow"></span><span class="legend"><i class="succeeded"></i>已完成<i class="running"></i>执行中<i class="waiting"></i>待审批</span>
+          <button id="source" class="quiet">查看计划</button></div>
+        <div class="canvas"><div id="graph"></div></div>
+      </section>
+      <div id="actions" aria-live="polite"></div>
+      <div class="lower">
+        <section class="panel" aria-label="节点详情">
+          <div class="bar"><h2>节点详情</h2><span class="grow"></span><span id="node-name"></span></div>
+          <div id="details"></div>
+        </section>
+        <section class="panel" aria-label="审计记录">
+          <div class="bar"><h2>事件时间线</h2><span id="total"></span><span class="grow"></span><button id="live" hidden>返回实时</button></div>
+          <div id="history"></div>
+        </section>
+      </div>
+    </main>
+  </div>
+  <dialog id="editor" aria-labelledby="editor-title">
+    <div class="bar"><h2 id="editor-title">新建工作流</h2><span class="grow"></span><button data-close aria-label="关闭编辑器">×</button></div>
+    <form id="create">
+      <div class="form-line"><label for="template">流程模板</label><select id="template"></select></div>
+      <div id="parameters">
+        <label>事件标题<input id="param-title" maxlength="140"></label>
+        <label>影响人数<input id="param-affected" type="number" min="1" max="10000000"></label>
+        <label>持续分钟<input id="param-minutes" type="number" min="1" max="10080"></label>
+      </div>
+      <label for="json">计划 JSON</label>
+      <textarea id="json" spellcheck="false" required></textarea>
+      <details><summary>可用工具与参数范围</summary><div id="catalog"></div></details>
+      <p id="problem" role="alert"></p>
+      <div class="form-line"><span class="muted">每次提交都创建独立运行。</span><span class="grow"></span><button class="primary" id="submit">提交运行</button></div>
+    </form>
+  </dialog>
+  <dialog id="login" aria-labelledby="login-title">
+    <form id="signin"><h2 id="login-title">登录本地控制台</h2>
+      <p>使用本机配置中对应角色的令牌。令牌仅保存在当前页面内存中。</p>
+      <label for="token">访问令牌</label><input id="token" type="password" required autocomplete="off">
+      <p id="login-error" role="alert"></p><button class="primary">登录</button>
+    </form>
+  </dialog>
+</body>
+</html>

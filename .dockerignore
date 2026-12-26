@@ -1,0 +1,5 @@
+**
+!controlled_agent/
+!controlled_agent/**
+controlled_agent/**/__pycache__/
+controlled_agent/**/*.pyc
