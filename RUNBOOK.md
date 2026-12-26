@@ -67,6 +67,7 @@ PY
 | GET | `/health` | 内置工作线程存活检查。独立工作进程须单独监测 |
 | GET | `/api/session` | 返回演示模式标志。仅在本机演示模式返回两种角色的临时令牌 |
 | GET | `/api/catalog` | 当前身份、注册工具的字段约束与两个示例计划 |
+| GET | `/api/deliveries?after=0&limit=100` | 按当前工作区的游标增量读取工单发布与撤销事件 |
 | GET / POST | `/api/runs` | 当前工作区运行列表，或以计划 JSON 创建运行。提交须带 `Idempotency-Key` |
 | GET | `/api/runs/{id}` | 当前节点、审批指纹、预算、重试与结果 |
 | POST | `/api/runs/{id}/review` | 传入 `node`、`fingerprint`、`decision`。决定为 `approve` 或 `reject` |
@@ -76,6 +77,45 @@ PY
 | GET | `/api/runs/{id}/outbox` | 按发布顺序查看工单、状态与撤销时间 |
 
 除健康检查和会话入口外，API 需要 `Authorization: Bearer <token>`。写请求采用 `application/json` 和明确的 Content-Length，最大 64 KiB。常见错误为 400 参数不合规、401 身份无效、403 角色或来源不符、404 资源不可见、409 幂等冲突或审批已失效。
+
+## 跨进程交付与断点续读
+
+保持 HTTP 服务运行。消费者只通过 HTTP 读取事件，写入自己的 SQLite 文件。两份数据库必须分开。启用账户文件时，在消费者的终端设置同工作区只读成员的 `CA_TOKEN`。演示模式自动取得会话。
+
+```bash
+python3 -m controlled_agent project --db "$HOME/.local/state/controlled-agent/tickets.sqlite3" --batch 1 --follow
+```
+
+1. 网页中运行正常示例并批准。消费者会报告当前 `cursor`、本批新增数 `applied`、有效工单数 `active` 和累计撤销数 `revoked`。从空服务库开始时，第一条发布对应 `cursor=1`、`active=1`。
+2. 按 Ctrl+C 停止消费者，保留数据库。网页中新建「工单回执异常 · 补偿演练」并批准，等待补偿完成。服务已依次记录工单发布与撤销。
+3. 在消费者终端执行下面的单次同步。它从上次提交位置继续，读完所有可用批次后退出。每批一条，可以分别看到发布和撤销。按上述空库示例，游标依次到达 2 和 3，最终一张工单有效、一张已撤销。
+4. 重复同一命令，确认 `applied=0`，两张工单状态保持不变。
+
+```bash
+python3 -m controlled_agent project --db "$HOME/.local/state/controlled-agent/tickets.sqlite3" --batch 1
+```
+
+以下查询独立检查工单与两个事件的游标。
+
+```bash
+python3 - <<'PY'
+from pathlib import Path
+import sqlite3
+
+path = Path.home() / ".local/state/controlled-agent/tickets.sqlite3"
+with sqlite3.connect(path.as_uri() + "?mode=ro", uri=True) as db:
+    for row in db.execute("SELECT run_id,node,status,published_cursor,revoked_cursor FROM tickets ORDER BY published_cursor"):
+        print(row)
+PY
+```
+
+### 协议与一致性
+
+- **事件顺序**。服务库首次升级至版本 2，按原有审计记录的插入顺序建立交付索引。此后每次发布和撤销都会在原事务内追加索引。每个工作区独立、连续编号，单次运行的 `seq` 仍只用于原有时间线。认证身份决定工作区，查询参数不能指定其他租户。
+- **分页**。`after` 表示最后已提交的位置，初始为 0。`limit` 范围 1 至 200，默认 100。响应包含服务库标识 `source`、工作区 `tenant`、起点 `after`、末位 `next`、上一条事件的摘要 `checkpoint`、`has_more` 与 `items`。每条事件包含 `cursor`、`run_id`、`node`、`seq`、`at`、`kind` 和 `body`。即便工单已撤销，仍会先收到 `published`，再收到 `revoked`。
+- **恢复与去重**。[`projection.py`](controlled_agent/projection.py) 在同一事务中更新工单表 `tickets` 和回执表 `receipts`。最大已提交回执号就是消费位置。进程中断时整批回滚，重启后重新获取。已提交的重复事件按摘要去重，重放旧发布不会复活已撤销工单。持续模式每秒轮询，连接中断时隔两秒重试。
+- **拒绝错误合并**。来源或工作区不符、边界事件与回执不符、批次失序、同一游标内容不同、撤销缺少对应工单都会停止同步。先检查身份、服务地址和数据库恢复时间。需要重建时保留旧文件，换新投影文件从游标 0 开始。
+- **保证范围**。传输允许重复，本地工单按来源和工作区幂等处理。服务和投影是两个独立事务，消费期间可能短暂看到随后被撤销的工单。协议无法保证第三方通知、邮件或远端写入仅执行一次。
 
 ## 运行语义与恢复边界
 
@@ -90,7 +130,7 @@ receive ───────────────┼────────
 - **并行**。[`engine.py`](controlled_agent/engine.py) 用短事务领取就绪任务，离开数据库写锁后执行工具。每次领取消耗一份总预算。临时故障使用指数退避，下一次可运行的时间保存在数据库中。只有全部输入成功，后续节点才会就绪。
 - **租约与取消**。默认租约 15 秒，心跳每 5 秒续租。进程中止后，其他工作线程会在租约过期后按重试策略接手。旧租约无法提交结果。超出尝试上限或总预算会终止本次运行，已提交的本地工单按提交序号逆序撤销。取消会立即使未完成节点的租约失效。自定义工具仍要检查 `ctx.cancelled()` 并设置自己的 I/O 超时，Python 线程无法强制中断已发出的外部请求。
 - **人工决策**。需发布的节点进入 `waiting`，指纹绑定运行、计划、节点版本、发起人与已提交输入。同一复核员重复提交相同决定可安全重试。自批、指纹不符、改判或超过流程时限都会被拒绝。默认运行时限包含等待审批的 30 分钟，可设 1 至 86,400 秒。
-- **副作用**。本机发件箱与节点完成、审计事件在同一个 SQLite 事务提交。主键限制每个运行的每个发布节点只产生一条工单。补偿将本地记录标为 `revoked`，不会删除历史。外部 API 调用可能重复，必须由下游实现幂等与撤销，当前服务没有自动分发或撤销外部请求的能力。
+- **副作用**。本机发件箱与节点完成、审计事件在同一个 SQLite 事务提交。主键限制每个运行的每个发布节点只产生一条工单。补偿将本地记录标为 `revoked`，不会删除历史。外部 API 调用可能重复，必须由下游实现幂等与撤销，内置消费者只同步独立本地工单库，第三方服务需要自行处理撤销。
 - **事件回放**。[`storage.py`](controlled_agent/storage.py) 保存计划与顺序事件。每个事件记录状态变化和节点快照。回放不调用工具，也不读取节点表的最新结果。禁止通过常规 SQL 修改、删除事件的触发器只用于防误改，持有数据库管理权限者仍须受信任。
 
 ## 自定义工具
@@ -167,7 +207,7 @@ docker run --rm -p 127.0.0.1:8765:8765 -v controlled-agent-data:/data controlled
 python3 -m unittest discover -s integration -v
 ```
 
-测试使用临时数据库和本机随机回环端口，包含真实子进程在工具中断退出、过期租约接管、并行屏障、审批竞争、超时、跨租户访问、取消、逆序补偿、CLI 和 HTTP 往返。可选的浏览器回归需要本机已安装 Node.js、Playwright 和 Chromium。运行 `node integration/browser.mjs`，可通过 `CHROMIUM_EXECUTABLE_PATH` 指定浏览器，通过 `CA_PREVIEW` 指定截图目录。
+测试使用临时数据库和本机随机回环端口，包含真实子进程在工具中断退出、过期租约接管、并行屏障、审批竞争、超时、跨租户访问、取消、逆序补偿、CLI 和 HTTP 往返、投影进程中途退出、失序拒绝与并发重复消费。可选的浏览器回归需要本机已安装 Node.js、Playwright 和 Chromium。运行 `node integration/browser.mjs`，可通过 `CHROMIUM_EXECUTABLE_PATH` 指定浏览器，通过 `CA_PREVIEW` 指定截图目录。
 
 | 症状 | 先看哪里 |
 |---|---|

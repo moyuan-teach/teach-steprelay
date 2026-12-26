@@ -7,7 +7,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from .plans import Actor, canonical, require
+from .plans import Actor, bounded_int, canonical, digest, require
 
 
 SCHEMA = """
@@ -44,7 +44,31 @@ CREATE TABLE IF NOT EXISTS outbox (
     body TEXT NOT NULL, state TEXT NOT NULL, revoked_at REAL,
     PRIMARY KEY (run_id, node), FOREIGN KEY (run_id,node) REFERENCES nodes(run_id,id)
 );
-PRAGMA user_version = 1;
+-- A workspace cursor crosses run boundaries; the original event sequence stays run-local.
+-- On a v1 database only, seed the stream in journal insertion order under the same lock.
+CREATE TABLE IF NOT EXISTS delivery_source (
+    singleton INTEGER PRIMARY KEY CHECK(singleton=1), identity TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS delivery_index (
+    tenant TEXT NOT NULL, cursor INTEGER NOT NULL, run_id TEXT NOT NULL, seq INTEGER NOT NULL,
+    PRIMARY KEY (tenant,cursor), UNIQUE (run_id,seq),
+    FOREIGN KEY (run_id,seq) REFERENCES events(run_id,seq)
+);
+INSERT INTO delivery_index(tenant,cursor,run_id,seq)
+SELECT r.tenant, ROW_NUMBER() OVER (PARTITION BY r.tenant ORDER BY e.rowid), e.run_id, e.seq
+FROM events e JOIN runs r ON r.id=e.run_id
+WHERE NOT EXISTS (SELECT 1 FROM delivery_source)
+  AND e.kind IN ('outbox.published','outbox.revoked');
+INSERT OR IGNORE INTO delivery_source VALUES(1,lower(hex(randomblob(16))));
+CREATE TRIGGER IF NOT EXISTS index_delivery AFTER INSERT ON events
+WHEN NEW.kind IN ('outbox.published','outbox.revoked')
+BEGIN
+    INSERT INTO delivery_index(tenant,cursor,run_id,seq)
+    SELECT r.tenant, COALESCE((SELECT MAX(cursor) FROM delivery_index WHERE tenant=r.tenant),0)+1,
+           NEW.run_id, NEW.seq
+    FROM runs r WHERE r.id=NEW.run_id;
+END;
+PRAGMA user_version = 2;
 COMMIT;
 """
 
@@ -110,10 +134,12 @@ class Store:
         self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.clock = clock
         with self.connection() as db:
-            require(db.execute("PRAGMA user_version").fetchone()[0] in (0, 1),
-                    "数据库版本超出支持范围")
+            require(db.execute("PRAGMA application_id").fetchone()[0] == 0, "不能将投影数据库作为工作流数据库")
+            version = db.execute("PRAGMA user_version").fetchone()[0]
+            require(version in (0, 1, 2), "数据库版本超出支持范围")
             db.execute("PRAGMA journal_mode=WAL")
-            db.executescript(SCHEMA)
+            if version < 2:
+                db.executescript(SCHEMA)
 
     @contextmanager
     def connection(self):
@@ -182,3 +208,28 @@ class Store:
             return [dict(node=row["node"], state=row["state"], body=json.loads(row["body"]),
                          published_seq=row["published_seq"], revoked_at=row["revoked_at"])
                     for row in db.execute("SELECT * FROM outbox WHERE run_id=? ORDER BY published_seq", (rid,))]
+
+    def deliveries(self, actor: Actor, after=0, limit=100):
+        """Serve the original event payload, not the latest state of the mutable outbox."""
+        require(bounded_int(after, 0, 2**63-1) and bounded_int(limit, 1, 200), "交付游标或分页数量无效")
+        with self.transaction() as db:
+            source = db.execute("SELECT identity FROM delivery_source").fetchone()[0]
+            latest = db.execute("SELECT COALESCE(MAX(cursor),0) FROM delivery_index WHERE tenant=?",
+                                (actor.tenant,)).fetchone()[0]
+            require(after <= latest, "消费位置超出事件流，检查工作区和数据库来源", 409)
+            rows = db.execute(
+                "SELECT d.cursor,e.run_id,e.seq,e.kind,e.node,e.at,e.payload FROM delivery_index d "
+                "JOIN events e ON e.run_id=d.run_id AND e.seq=d.seq "
+                "WHERE d.tenant=? AND d.cursor>=? ORDER BY d.cursor LIMIT ?",
+                (actor.tenant, max(1, after), limit + int(after > 0)))
+            items = [dict(cursor=r["cursor"], run_id=r["run_id"], seq=r["seq"], node=r["node"],
+                          kind=r["kind"].split(".")[1], at=r["at"],
+                          body=json.loads(r["payload"])["state"]["output"]) for r in rows]
+            # A restored or forked producer may reuse its original database ID.
+            # Check the boundary event as well, including on empty follow polls.
+            if after:
+                require(items and items[0]["cursor"] == after, "找不到消费位置对应的事件", 409)
+            checkpoint = digest(items.pop(0)) if after else None
+            cursor = items[-1]["cursor"] if items else after
+            return dict(source=source, tenant=actor.tenant, after=after, next=cursor,
+                        checkpoint=checkpoint, has_more=cursor < latest, items=items)

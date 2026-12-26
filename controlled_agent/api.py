@@ -127,6 +127,17 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, engine.submit(actor, plan, self.headers.get("Idempotency-Key")))
             return self.send(200, engine.list(actor))
 
+        params = parse_qs(url.query, keep_blank_values=True)
+
+        def cursor(key, fallback):
+            if key not in params:
+                return fallback
+            require(len(params[key]) == 1 and re.fullmatch("[0-9]{1,18}", params[key][0]), "游标无效")
+            return int(params[key][0])
+
+        if not write and path == "/api/deliveries":
+            require(params.keys() <= {"after", "limit"}, "只接受 after 和 limit")
+            return self.send(200, engine.deliveries(actor, cursor("after", 0), cursor("limit", 100)))
         match = RUN_PATH.fullmatch(path)
         require(match, "找不到接口", 404)
         rid, action = match.groups()
@@ -140,14 +151,6 @@ class Handler(BaseHTTPRequestHandler):
                 require(not body, "取消操作使用空对象")
                 return self.send(200, engine.cancel(actor, rid))
             raise Fault("请求方法错误", 405)
-
-        params = parse_qs(url.query, keep_blank_values=True)
-
-        def cursor(key, fallback):
-            if key not in params:
-                return fallback
-            require(len(params[key]) == 1 and re.fullmatch("[0-9]{1,9}", params[key][0]), "游标无效")
-            return int(params[key][0])
 
         if not action:
             return self.send(200, engine.get(actor, rid))

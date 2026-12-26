@@ -3,9 +3,11 @@ import argparse
 import json
 import os
 import signal
+import sqlite3
 import sys
 import tempfile
 import threading
+import time
 import uuid
 from contextlib import contextmanager
 from http.client import HTTPConnection
@@ -14,6 +16,7 @@ from pathlib import Path
 from .api import Server, parse_json
 from .engine import Engine
 from .plans import Actor, Fault, require
+from .projection import TicketProjection
 from .tools import incident_plan
 
 
@@ -76,11 +79,38 @@ def client(args):
         finally:
             conn.close()
 
-    token = os.environ.get("CA_TOKEN")
-    if not token:
-        sessions = request("session")["sessions"]
-        token = sessions.get("reviewer" if args.command == "review" else "operator")
-        require(token, "请设置 CA_TOKEN")
+    def authenticate():
+        token = os.environ.get("CA_TOKEN")
+        if not token:
+            sessions = request("session")["sessions"]
+            token = sessions.get("reviewer" if args.command == "review" else "operator")
+            require(token, "请设置 CA_TOKEN")
+        return token
+
+    if args.command == "project":
+        target = TicketProjection(args.db)
+        first = True
+        while True:
+            try:
+                # The local demo rotates its session tokens on every service restart.
+                token = authenticate()
+                after = target.cursor()
+                page = request(f"deliveries?after={after}&limit={args.batch}", token=token)
+            except OSError:
+                if not args.follow:
+                    raise
+                print("等待回环服务恢复，保留已提交的消费位置", file=sys.stderr)
+                time.sleep(2)
+                continue
+            summary = target.apply(page)
+            if first or summary["applied"]:
+                print(json.dumps(summary, ensure_ascii=False), flush=True)
+            first = False
+            if not page["has_more"]:
+                if not args.follow:
+                    return
+                time.sleep(1)
+    token = authenticate()
     if args.command == "list":
         return show(request("runs", token=token))
     if args.command == "submit":
@@ -105,7 +135,7 @@ def main():
     parser = argparse.ArgumentParser(description="Controlled Agent · 本地工作流服务")
     subs = parser.add_subparsers(dest="command", required=True)
     for command in ("demo", "example", "serve", "worker", "list", "submit", "status", "review",
-                    "cancel", "events", "replay", "outbox"):
+                    "cancel", "events", "replay", "outbox", "project"):
         p = subs.add_parser(command)
         if command in ("demo", "example"):
             p.add_argument("--rollback", action="store_true", help="演练工单补偿")
@@ -118,6 +148,10 @@ def main():
             if command == "serve":
                 p.add_argument("--users", default=os.getenv("CA_USERS"), help="账户 JSON 文件路径")
                 p.add_argument("--container", action="store_true", help="仅容器内使用，端口须映射至回环地址")
+        elif command == "project":
+            p.add_argument("--db", required=True, type=Path, help="独立工单投影数据库")
+            p.add_argument("--batch", type=int, default=100, help="每批 1 至 200 项")
+            p.add_argument("--follow", action="store_true", help="持续增量读取")
         elif command == "submit":
             p.add_argument("plan", nargs="?", type=Path)
             p.add_argument("--key")
@@ -164,6 +198,6 @@ if __name__ == "__main__":
         main()
     except KeyboardInterrupt:
         pass
-    except (Fault, OSError, ValueError) as error:
+    except (Fault, OSError, ValueError, sqlite3.Error) as error:
         print(str(error), file=sys.stderr)
         sys.exit(1)
