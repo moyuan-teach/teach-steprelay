@@ -9,8 +9,8 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from controlled_agent import Actor, Engine, Fault, Field, Registry, Tool
-from controlled_agent.tools import incident_plan, registry
+from steprelay import Actor, Engine, Fault, Field, Registry, Tool
+from steprelay.tools import incident_plan, registry
 
 OP = Actor("north", "alice", "operator")
 REVIEW = Actor("north", "bob", "reviewer")
@@ -87,8 +87,8 @@ class ExecutionTests(unittest.TestCase):
         # Kill an actual subprocess *inside* its handler, without cleanup or completion.
         script = """
 import os,sys
-from controlled_agent import Engine, Actor, Tool
-from controlled_agent.tools import registry
+from steprelay import Engine, Actor, Tool
+from steprelay.tools import registry
 r=registry()
 r.add('interrupt',Tool('interrupt',{},lambda ctx: os._exit(17)))
 e=Engine(sys.argv[1], registry=r, clock=lambda:100, lease_seconds=1)

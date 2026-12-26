@@ -1,6 +1,6 @@
-# Controlled Agent · 可控工具编排与幂等工作流引擎
+# StepRelay · 可控工具编排与幂等工作流引擎
 
-本目录包含 Stage 2 旗舰实战项目 **Controlled Agent** 的参考实现（零外部运行时依赖，仅使用 Python 3.9+ 标准库、SQLite 与 `pytest`）。
+本目录包含 Stage 2 旗舰实战项目 **StepRelay** 的参考实现（零外部运行时依赖，仅使用 Python 3.9+ 标准库、SQLite 与 `pytest`）。
 
 ## 目录结构
 
@@ -16,6 +16,6 @@
 ## 快速运行（在项目根目录执行）
 
 ```bash
-MOYUAN_TEST_TARGET=reference python -m pytest tests/test_controlled_agent.py -v
+MOYUAN_TEST_TARGET=reference python -m pytest tests/test_steprelay.py -v
 python reference/verify.py --target reference
 ```

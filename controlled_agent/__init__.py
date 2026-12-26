@@ -1,7 +1,9 @@
-"""Controlled Agent: local, durable workflow execution."""
-__version__ = "1.0.0"
+"""Compatibility imports for existing StepRelay clients."""
+import sys
 
-from .engine import Engine
-from .plans import Actor, Fault, Field, Invocation, Registry, Rejected, Retryable, Tool
+from steprelay import Actor, Engine, Fault, Field, Invocation, Registry, Rejected, Retryable, Tool
+from steprelay import __all__, __version__, api, engine, plans, projection, storage, tools
 
-__all__ = ["Actor", "Engine", "Fault", "Field", "Invocation", "Registry", "Rejected", "Retryable", "Tool"]
+# Keep class and exception identity across imports from either package.
+for _module in (api, engine, plans, projection, storage, tools):
+    sys.modules[f"{__name__}.{_module.__name__.split('.')[-1]}"] = _module

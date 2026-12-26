@@ -6,7 +6,7 @@ from typing import Any, Callable, Dict, Optional, Tuple
 
 
 class ExecutionState(str, Enum):
-    """Explicit lifecycle states for a controlled agent workflow run."""
+    """Explicit lifecycle states for a StepRelay workflow run."""
 
     PENDING = "pending"
     RUNNING = "running"

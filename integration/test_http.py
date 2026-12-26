@@ -9,10 +9,10 @@ import unittest
 from http.client import HTTPConnection
 from pathlib import Path
 
-from controlled_agent import Engine
-from controlled_agent.__main__ import workers
-from controlled_agent.api import Server
-from controlled_agent.tools import incident_plan
+from steprelay import Engine
+from steprelay.__main__ import workers
+from steprelay.api import Server
+from steprelay.tools import incident_plan
 
 
 class HTTPContractTests(unittest.TestCase):
@@ -62,7 +62,7 @@ class HTTPContractTests(unittest.TestCase):
     def test_cli_submission_approval_api_replay_and_compensation(self):
         def cli(*args):
             data = subprocess.check_output(
-                [sys.executable, "-B", "-m", "controlled_agent", *args, "--port", str(self.port)],
+                [sys.executable, "-B", "-m", "steprelay", *args, "--port", str(self.port)],
                 timeout=5, env={k:v for k,v in os.environ.items() if k != "CA_TOKEN"})
             return json.loads(data)
         session = self.request("/api/session")

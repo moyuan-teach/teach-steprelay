@@ -7,8 +7,8 @@ import {join} from 'node:path'
 import {once} from 'node:events'
 import assert from 'node:assert/strict'
 const {chromium}=createRequire(import.meta.url)('playwright')
-const root=await mkdtemp(join(tmpdir(),'controlled-browser-'))
-const server=spawn('python3',['-B','-m','controlled_agent','serve','--port','0','--db',join(root,'ui.db')],
+const root=await mkdtemp(join(tmpdir(),'steprelay-browser-'))
+const server=spawn('python3',['-B','-m','steprelay','serve','--port','0','--db',join(root,'ui.db')],
                    {stdio:['ignore','pipe','inherit']})
 let browser
 try {
@@ -19,9 +19,10 @@ try {
   page.setDefaultTimeout(8000)
   const errors=[]
   page.on('pageerror',err=>errors.push(err.message))
-  const screenshot=async name=>{if(process.env.CA_PREVIEW)await page.screenshot({path:join(process.env.CA_PREVIEW,'controlled-'+name+'.png')})}
+  const screenshot=async name=>{if(process.env.CA_PREVIEW)await page.screenshot({path:join(process.env.CA_PREVIEW,'steprelay-'+name+'.png')})}
   const button=name=>page.getByRole('button',{name,exact:true})
   await page.goto(address)
+  assert.match(await page.title(), /^StepRelay /)
   await button('运行示例').click()
   await button('切换至复核员').waitFor()
   assert.equal(await page.locator('.node').count(),6)

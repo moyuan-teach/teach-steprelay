@@ -7,3 +7,8 @@ venv/
 verification-report.json
 *.sqlite3
 *.db
+*.sqlite3-*
+*.db-*
+*.egg-info/
+build/
+dist/

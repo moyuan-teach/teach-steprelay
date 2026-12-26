@@ -86,11 +86,11 @@ def check(chapter, target):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Controlled Agent · 运行单章测试或完整验收")
+    parser = argparse.ArgumentParser(description="StepRelay · 运行单章测试或完整验收")
     parser.add_argument("step", nargs="?", choices=STEPS, type=lambda s: s.lstrip("0"))
     parser.add_argument("--target", choices=["starter", "reference"], default="starter")
     args = parser.parse_args()
-    print(f"\n  Controlled Agent    /    {args.target}\n  工具请求 → 权限校验 → 状态与预算 → 审批 → 执行与回放")
+    print(f"\n  StepRelay    /    {args.target}\n  工具请求 → 权限校验 → 状态与预算 → 审批 → 执行与回放")
     if not (ROOT / args.target).is_dir() or not (ROOT / "tests" / verify.TEST_FILENAME).is_file():
         parser.error(f"请确认同一项目下包含 {args.target}/ 和 tests/。学员包请选择 starter。")
     step = args.step

@@ -60,7 +60,7 @@ class Server(ThreadingHTTPServer):
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "ControlledAgent"
+    server_version = "StepRelay"
     sys_version = ""
 
     def setup(self):

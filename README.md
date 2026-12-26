@@ -1,4 +1,4 @@
-# Controlled Agent · 持久化 DAG 工作流、人工审批与失败补偿
+# StepRelay · Agent 工作流编排、持久化执行与失败补偿
 
 ## 先启动完整服务
 
@@ -7,17 +7,17 @@
 使用 Python 3.12。从官网下载的压缩包解压后进入 `service/`，已克隆独立工程则从仓库根目录开始。以下两条命令各在该目录执行，第一条启动服务，第二条在另一终端运行系统测试。无需先完成分章练习。
 
 ```bash
-python3 -m controlled_agent serve
+python3 -m steprelay serve
 python3 -m unittest discover -s integration -v
 ```
 
-浏览器打开 `http://127.0.0.1:8765`。用示例工单观察并行节点。等任务进入审批后重启服务，保留同一个数据库，由另一名复核员审批。再用 python3 -m controlled_agent demo --rollback 复现实验性补偿。启动参数、存储位置与使用边界见服务目录的 `RUNBOOK.md`。演练使用合成数据，无需生产密钥。
+浏览器打开 `http://127.0.0.1:8765`。用示例工单观察并行节点。等任务进入审批后重启服务，保留同一个数据库，由另一名复核员审批。再用 `python3 -m steprelay demo --rollback` 复现实验性补偿。启动参数、存储位置与使用边界见服务目录的 `RUNBOOK.md`。演练使用合成数据，无需生产密钥。
 
 ## 再做分章练习
 
 回到包含 `starter/` 和 `tests/` 的根目录。服务测试与下方 Python 练习分别运行。验收报告只统计分章练习，系统实战另外提交一条跨重启工作流的事件序列、审批输入指纹、重试次数和发件箱撤销凭证。
 
-Stage 2 旗舰项目 **Controlled Agent** 本地骨架（零第三方运行时依赖，仅用 Python 3.9–3.13、`sqlite3`、`pytest`）。按 8 章补齐 `# TODO(chapter-N)`，构建防越权、防重复写、带三态熔断、HITL 审批门禁、混沌 SLA 守卫与回放的可控 Agent 运行时。
+Stage 2 旗舰项目 **StepRelay** 本地骨架（零第三方运行时依赖，仅用 Python 3.9–3.13、`sqlite3`、`pytest`）。按 8 章补齐 `# TODO(chapter-N)`，构建防越权、防重复写、带三态熔断、HITL 审批门禁、混沌 SLA 守卫与回放的可控 Agent 运行时。
 
 ## 从章节向导开始
 
@@ -35,8 +35,8 @@ python3 starter/guide.py all
 
 > **统一交付根目录约定**：以下所有命令均在**项目交付根目录**执行（同时包含 `starter/` 与 `tests/`）：
 > - 下载 `starter.zip` 解压后：直接进入解压根目录即可。
-> - 克隆独立公开仓（`teach-controlled-agent`）：进入仓库根目录即可。
-> - 在平台 Monorepo 中练习：先执行 `cd content/projects/controlled-agent`。
+> - 克隆独立公开仓（`teach-steprelay`）：进入仓库根目录即可。
+> - 在平台 Monorepo 中练习：先执行 `cd content/projects/steprelay`。
 > - 跨平台提示：Windows PowerShell/CMD 直接运行 `python`；macOS/Linux 如无 `python` 别名可用 `python3` 替代。
 
 ```bash
@@ -51,7 +51,7 @@ python --version && python -m pytest --version
 <项目交付根目录>/
 ├── README.md                    # 本实验手册
 ├── tests/
-│   └── test_controlled_agent.py # 16 项回归测试（15 项领域契约 + 1 项真实报告核验，默认测 starter/）
+│   └── test_steprelay.py # 16 项回归测试（15 项领域契约 + 1 项真实报告核验，默认测 starter/）
 └── starter/
     ├── verify.py                # Schema 2.0 验收脚本 -> ./verification-report.json
     └── src/
@@ -78,18 +78,18 @@ python --version && python -m pytest --version
 
 ## 4. 分章测试与 Schema 2.0 验收（交付根目录执行）
 
-> **默认目标契约**：`tests/test_controlled_agent.py` 与 `starter/verify.py` 默认**始终测试 `starter/`**（零静默回退）。仅在包含 `reference/` 的完整仓库中核对参考基线时，才显式指定 `MOYUAN_TEST_TARGET=reference` 或 `--target reference`。
+> **默认目标契约**：`tests/test_steprelay.py` 与 `starter/verify.py` 默认**始终测试 `starter/`**（零静默回退）。仅在包含 `reference/` 的完整仓库中核对参考基线时，才显式指定 `MOYUAN_TEST_TARGET=reference` 或 `--target reference`。
 
 ```bash
 # 按章筛选运行（默认测试 starter/）
-python -m pytest tests/test_controlled_agent.py -k "schema or unauthorized or owner_scope" -v
-python -m pytest tests/test_controlled_agent.py -k "state_machine or idempotent or cancel or budget" -v
-python -m pytest tests/test_controlled_agent.py -k "retry or circuit or replay_log or golden_evaluator" -v
-python -m pytest tests/test_controlled_agent.py -k "hitl" -v
-python -m pytest tests/test_controlled_agent.py -k "chaos or canary" -v
+python -m pytest tests/test_steprelay.py -k "schema or unauthorized or owner_scope" -v
+python -m pytest tests/test_steprelay.py -k "state_machine or idempotent or cancel or budget" -v
+python -m pytest tests/test_steprelay.py -k "retry or circuit or replay_log or golden_evaluator" -v
+python -m pytest tests/test_steprelay.py -k "hitl" -v
+python -m pytest tests/test_steprelay.py -k "chaos or canary" -v
 
 # 全量 16 项（15 项领域测试 + 1 项真实 verify.py 报告核验）+ 生成 ./verification-report.json
-python -m pytest tests/test_controlled_agent.py -v
+python -m pytest tests/test_steprelay.py -v
 python starter/verify.py
 ```
 
@@ -97,11 +97,11 @@ python starter/verify.py
 
 ```bash
 # macOS / Linux
-MOYUAN_TEST_TARGET=reference python -m pytest tests/test_controlled_agent.py -v
+MOYUAN_TEST_TARGET=reference python -m pytest tests/test_steprelay.py -v
 python starter/verify.py --target reference
 
 # Windows PowerShell
-$env:MOYUAN_TEST_TARGET="reference"; python -m pytest tests/test_controlled_agent.py -v
+$env:MOYUAN_TEST_TARGET="reference"; python -m pytest tests/test_steprelay.py -v
 python starter/verify.py --target reference
 ```
 

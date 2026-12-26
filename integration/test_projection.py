@@ -11,9 +11,9 @@ from concurrent.futures import ThreadPoolExecutor
 from http.client import HTTPConnection
 from pathlib import Path
 
-from controlled_agent import Actor, Engine, Fault, Registry, Tool
-from controlled_agent.api import Server
-from controlled_agent.projection import TicketProjection
+from steprelay import Actor, Engine, Fault, Registry, Tool
+from steprelay.api import Server
+from steprelay.projection import TicketProjection
 
 
 class ProjectionTests(unittest.TestCase):
@@ -111,7 +111,7 @@ class ProjectionTests(unittest.TestCase):
         # Exit after writing the ticket, before its receipt or transaction commit.
         script = """
 import json, os, sys
-from controlled_agent.projection import TicketProjection
+from steprelay.projection import TicketProjection
 class Crash(TicketProjection):
     def _project(self, db, item):
         super()._project(db, item)
@@ -144,7 +144,7 @@ Crash(sys.argv[1]).apply(json.load(sys.stdin))
         self.addCleanup(server.shutdown)
         def command():
             result = subprocess.check_output(
-                [sys.executable,"-B","-m","controlled_agent","project","--db",str(self.target),
+                [sys.executable,"-B","-m","steprelay","project","--db",str(self.target),
                  "--port",str(server.server_port),"--batch","1"], text=True,timeout=10,
                 env={**os.environ,"CA_TOKEN":token})
             return [json.loads(line) for line in result.splitlines()]

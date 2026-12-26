@@ -44,7 +44,7 @@ def _load_mod(mod_name: str, file_path: Path):
     return mod
 
 
-_pkg = _load_pkg(f"controlled_agent_{TARGET_NAME}_src", TARGET_DIR / "src")
+_pkg = _load_pkg(f"steprelay_{TARGET_NAME}_src", TARGET_DIR / "src")
 ExecutionBudget = _pkg.ExecutionBudget
 ExecutionState = _pkg.ExecutionState
 ParamSpec = _pkg.ParamSpec
@@ -84,7 +84,7 @@ InjectedUpstream5xxError = _pkg.InjectedUpstream5xxError
 SLABudget = _pkg.SLABudget
 SLABudgetBreachError = _pkg.SLABudgetBreachError
 evaluate_canary_rollout = _pkg.evaluate_canary_rollout
-verify_mod = _load_mod(f"controlled_agent_{TARGET_NAME}_verify", TARGET_DIR / "verify.py")
+verify_mod = _load_mod(f"steprelay_{TARGET_NAME}_verify", TARGET_DIR / "verify.py")
 
 
 def build_standard_registry(store: IdempotencyStore, flaky_state=None) -> ToolRegistry:
@@ -434,7 +434,7 @@ def test_verify_script_callable(tmp_path):
     loaded = json.loads(report_path.read_text(encoding="utf-8"))
     assert loaded == report
     assert loaded["schema_version"] == "2.0"
-    assert loaded["project_slug"] == "controlled-agent"
+    assert loaded["project_slug"] == "steprelay"
     assert loaded["target"] == TARGET_NAME
 
     ws_digest = loaded["workspace_digest"]

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run automated verification checks for controlled-agent and emit verification-report.json (Schema 2.0)."""
+"""Run automated verification checks for steprelay and emit verification-report.json (Schema 2.0)."""
 from __future__ import annotations
 
 import argparse
@@ -13,8 +13,8 @@ import subprocess
 import sys
 from typing import Dict, List, Optional, Tuple
 
-PROJECT_SLUG = "controlled-agent"
-TEST_FILENAME = "test_controlled_agent.py"
+PROJECT_SLUG = "steprelay"
+TEST_FILENAME = "test_steprelay.py"
 EXPECTED_MIN_TESTS = 15
 VALID_TARGETS = ("starter", "reference")
 
