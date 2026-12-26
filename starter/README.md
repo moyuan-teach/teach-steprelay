@@ -1,4 +1,21 @@
-# Controlled Agent · 本地实验手册（Starter Lab Handbook）
+# Controlled Agent · 持久化 DAG 工作流、人工审批与失败补偿
+
+## 先启动完整服务
+
+在 SQLite 中持久化任务图、租约与审批决定。多个工作线程并行领取就绪节点，执行重试、撤销和事件回放。通过 HTTP 或 CLI 驱动工单，比较进程恢复和重复提交的结果。
+
+使用 Python 3.12。从官网下载的压缩包解压后进入 `service/`，已克隆独立工程则从仓库根目录开始。以下两条命令各在该目录执行，第一条启动服务，第二条在另一终端运行系统测试。无需先完成分章练习。
+
+```bash
+python3 -m controlled_agent serve
+python3 -m unittest discover -s integration -v
+```
+
+浏览器打开 `http://127.0.0.1:8765`。用示例工单观察并行节点。等任务进入审批后重启服务，保留同一个数据库，由另一名复核员审批。再用 python3 -m controlled_agent demo --rollback 复现实验性补偿。启动参数、存储位置与使用边界见服务目录的 `RUNBOOK.md`。演练使用合成数据，无需生产密钥。
+
+## 再做分章练习
+
+回到包含 `starter/` 和 `tests/` 的根目录。服务测试与下方 Python 练习分别运行。验收报告只统计分章练习，系统实战另外提交一条跨重启工作流的事件序列、审批输入指纹、重试次数和发件箱撤销凭证。
 
 Stage 2 旗舰项目 **Controlled Agent** 本地骨架（零第三方运行时依赖，仅用 Python 3.9–3.13、`sqlite3`、`pytest`）。按 8 章补齐 `# TODO(chapter-N)`，构建防越权、防重复写、带三态熔断、HITL 审批门禁、混沌 SLA 守卫与回放的可控 Agent 运行时。
 
